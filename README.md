@@ -110,6 +110,13 @@ korunur).
 Program `%LOCALAPPDATA%\StockTrackRunner` klasörüne kurulur. Kaldırmak için
 `uninstall.bat`.
 
+## ihub ile kullanım
+
+Proje [ihub](https://github.com/ac2f/ihub) ile yönetilebilir (`ihub.toml`): ihub runner'ı başlatır, durdurur, durumunu
+gösterir, `config.json` ve `state.json` dosyalarını yedekler. ihub olmadan da eskisi gibi çalışır.
+`install.ps1 -Sessiz` soru sormaz, açılış kısayolu koymaz ve runner'ı başlatmaz. `src/ihub_cekirdek.py` elle
+değiştirilmez, `ihub cekirdek-guncelle` ile yenilenir. Testler: `python -m unittest discover -s tests`
+
 ## Her dükkânın klasör oluşturucusu ayrı
 
 Her dükkânın ayarı StockTrack'te ayrıdır (*Ayarlar › Corel entegrasyonu › Bu

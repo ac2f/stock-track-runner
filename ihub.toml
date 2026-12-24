@@ -1,0 +1,40 @@
+sema = 1
+[proje]
+kimlik = "stock-track-runner"
+ad = "StockTrack Runner"
+tur = "servis"
+platformlar = ["windows"]
+surum = { dosya = "src/runner.py", desen = 'VERSION = "([^"]+)"', kurulu = "{kurulum}/runner.py" }
+[bagimlilik]
+projeler = ["cdr-auto-renamer"]
+okudugu_projeler = ["cd-ext-pack", "stock-track"]
+[[gereksinim]]
+ad = "python"
+surum = ">=3.9"
+[kurulum.windows]
+yol = "%LOCALAPPDATA%/StockTrackRunner"
+kur = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "install.ps1", "-Sessiz"]
+kaldir = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "uninstall.ps1", "-Sessiz"]
+dosyalar = [{ kaynak = "src/*.py", hedef = "{kurulum}" }, { kaynak = "src/*.pyw", hedef = "{kurulum}" }]
+[[ayar]]
+kimlik = "ana"
+tur = "dosya"
+yol = "{kurulum}/config.json"
+bicim = "json"
+gizli = true
+gizli_alanlar = ["api_key", "shops[*].api_key"]
+yol_alanlari = ["day_folders.base_dir", "day_folders.renamer_config"]
+[[ayar]]
+kimlik = "durum"
+tur = "dosya"
+yol = "{kurulum}/state.json"
+bicim = "json"
+istege_bagli = true
+[[servis]]
+kimlik = "ana"
+ad = "StockTrack Runner"
+yonetim = "merkez"
+komut = ["{pythonw}", "{kurulum}/runner.py"]
+saglik = { tur = "durum-dosyasi", bayat_sn = 90 }
+cakisir = ["iyi-ext-pack/klasor"]
+eski_baslatma = [{ tur = "kisayol", ad = "StockTrackRunner.lnk" }]

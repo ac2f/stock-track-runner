@@ -1,3 +1,7 @@
+# -Sessiz: ihub'in kullandigi kip. Soru sormaz, Windows acilisina kisayol koymaz, runner'i baslatmaz;
+# otomatik baslatmayi ihub yonetir.
+param([switch]$Sessiz)
+
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -8,7 +12,7 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 # Calisiyorsa once durdur (dosyalar degisecek).
 Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*StockTrackRunner*runner.py*" } |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Replace('/', '\').IndexOf("$InstallDir\runner.py", [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 Copy-Item -Path (Join-Path $ScriptDir "src\*.py") -Destination $InstallDir -Force
@@ -41,6 +45,8 @@ if (-not (Test-Path $ConfigPath)) {
     if ($AddonServer -and $AddonApiKey) {
         Write-Host "Corel eklentisindeki baglanti bulundu: $AddonServer"
         Write-Host "Runner bu adresi ve anahtari kullanacak (eklentide degistirirseniz runner da izler)."
+    } elseif ($Sessiz) {
+        Write-Host "Sunucu ve anahtar bulunamadi; $ConfigPath icine yazin ya da Corel eklentisinde kaydedin."
     } else {
         Write-Host "StockTrack > Ayarlar > Corel entegrasyonu sayfasindaki bilgileri girin."
         Write-Host "(Corel eklentisine girdiginiz adres ve anahtarin aynisi.)"
@@ -56,10 +62,16 @@ if (-not (Test-Path $ConfigPath)) {
     Write-Host "Mevcut ayar dosyasi korundu: $ConfigPath"
 }
 
-Write-Host ""
-Write-Host "Baglanti deneniyor..."
-& $PythonExe (Join-Path $InstallDir "runner.py") --check
-Write-Host ""
+if (-not $Sessiz) {
+    Write-Host ""
+    Write-Host "Baglanti deneniyor..."
+    & $PythonExe (Join-Path $InstallDir "runner.py") --check
+    Write-Host ""
+}
+if ($env:IHUB_YALITILMIS) {
+    Write-Host "Kurulum tamamlandi (deneme; kisayol olusturulmadi)."
+    exit 0
+}
 
 $WshShell = New-Object -ComObject WScript.Shell
 function New-Shortcut($Path, $Target, $Arguments, $Description) {
@@ -74,8 +86,10 @@ function New-Shortcut($Path, $Target, $Arguments, $Description) {
 $AppPath = Join-Path $InstallDir "runner.py"
 $StatusPath = Join-Path $InstallDir "status.pyw"
 $StartupLink = Join-Path ([Environment]::GetFolderPath("Startup")) "StockTrackRunner.lnk"
-New-Shortcut $StartupLink $Pythonw ('"' + $AppPath + '"') "StockTrack Runner - ise donusen teklifler icin klasor acar"
-Write-Host "Windows acilisinda calisma kisayolu: $StartupLink"
+if (-not $Sessiz) {
+    New-Shortcut $StartupLink $Pythonw ('"' + $AppPath + '"') "StockTrack Runner - ise donusen teklifler icin klasor acar"
+    Write-Host "Windows acilisinda calisma kisayolu: $StartupLink"
+}
 
 # Durum penceresi: masaustu ve Baslat menusu.
 $DesktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "StockTrack Runner Durumu.lnk"
@@ -84,6 +98,11 @@ foreach ($link in @($DesktopLink, $MenuLink)) {
     New-Shortcut $link $Pythonw ('"' + $StatusPath + '"') "StockTrack Runner calisiyor mu, bagli mi, son acilan klasorler"
 }
 Write-Host "Durum penceresi kisayolu: masaustunde 'StockTrack Runner Durumu'"
+
+if ($Sessiz) {
+    Write-Host "Kurulum tamamlandi: $InstallDir"
+    exit 0
+}
 
 Start-Process -FilePath $Pythonw -ArgumentList ('"' + $AppPath + '"') -WorkingDirectory $InstallDir
 Write-Host ""

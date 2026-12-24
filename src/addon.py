@@ -23,8 +23,8 @@ KEYS = {
 
 
 def _read_registry():
-    if os.name != "nt":
-        return {}
+    if os.name != "nt" or os.environ.get("IHUB_YALITILMIS"):
+        return {}  # ihub denemesinde gercek sunucuya baglanilmaz, gercek klasor acilmaz
     import winreg
     out = {}
     try:

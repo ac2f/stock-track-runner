@@ -30,6 +30,7 @@ import sys
 import time
 from logging.handlers import RotatingFileHandler
 
+import ihub_cekirdek
 from config import Config
 from folders import (EMPTY_NOTE, already_done, customer_dir_and_day, day_folder_name, find_day_dir,
                      make_groups, make_materials, marker_was_empty, plan_groups, plan_materials, token,
@@ -37,7 +38,7 @@ from folders import (EMPTY_NOTE, already_done, customer_dir_and_day, day_folder_
 from status import add_recent, describe, now_iso, read_status, write_status
 from stocktrack import ServerError, StockTrack
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
@@ -45,7 +46,7 @@ STATUS_PATH = os.path.join(BASE_DIR, "status.json")
 # Durum penceresindeki "Simdi bak" bu dosyayi birakir; runner beklemeyi keser.
 POKE_PATH = os.path.join(BASE_DIR, "poll.now")
 LOCK_PATH = os.path.join(BASE_DIR, ".lock")
-MUTEX_NAME = "Global\\StockTrackRunner"
+MUTEX_NAME = "Global\\StockTrackRunner" + ("-ihub-deneme" if os.environ.get("IHUB_YALITILMIS") else "")
 PAGE = 50
 KEEP_DONE_DAYS = 3
 PING_EVERY_SECONDS = 600
@@ -385,17 +386,31 @@ def print_status():
     return 0
 
 
-def wait(seconds):
-    """poll_seconds kadar bekler; "Simdi bak" dosyasi gelirse hemen doner."""
+def report(service, status):
+    """ihub'da gorunen durum; durum penceresindeki (status.pyw) ile ayni bilgi."""
+    if status.get("error"):
+        service.dikkat(status["error"])
+    elif status.get("note"):
+        service.iyi(status["note"])
+    elif status.get("dayRootWarning"):
+        service.dikkat(status["dayRootWarning"])
+    elif not all(e.get("connected") for e in status.get("shops") or [status]):
+        service.dikkat("StockTrack'e bagli degil")
+    else:
+        service.iyi("Bagli: %s" % (status.get("shopName") or status.get("server") or "StockTrack"))
+
+
+def wait(seconds, service):
+    """poll_seconds kadar bekler; "Simdi bak" dosyasi ya da durma istegi gelirse hemen doner."""
     end = time.time() + seconds
-    while time.time() < end:
+    while time.time() < end and not service.durmali():
         if os.path.exists(POKE_PATH):
             try:
                 os.remove(POKE_PATH)
             except OSError:
                 pass
             return
-        time.sleep(1)
+        service.durmali(bekle=1)
 
 
 def main():
@@ -417,7 +432,7 @@ def main():
         logger.info("Runner zaten calisiyor; bu kopya kapaniyor.")
         if args.once:
             print("Runner zaten calisiyor.")
-        return
+        return ihub_cekirdek.CIKIS_ZATEN_CALISIYOR
     state = State(STATE_PATH)
     status = read_status(STATUS_PATH)
     status.update({"version": VERSION, "pid": os.getpid(), "host": HOST, "startedAt": now_iso(),
@@ -430,13 +445,22 @@ def main():
                     rule["base_dir"] if rule else "BILINMIYOR", rule["source"] if rule else "-")
 
     loop = Loop(cfg, state, status)
-    while True:
-        poll = loop.tick()
-        if args.once:
-            for line in describe(status, True):
-                print(line)
-            return
-        wait(poll)
+    if args.once:
+        loop.tick()
+        for line in describe(status, True):
+            print(line)
+        return 0
+    try:
+        # donma_sn: bir tur ag beklemeleriyle uzayabilir; bu kadar surerse takilmis demektir.
+        with ihub_cekirdek.Servis("stock-track-runner", surum=VERSION, donma_sn=900) as service:
+            while not service.durmali():
+                poll = loop.tick()
+                report(service, status)
+                wait(poll, service)
+    except ihub_cekirdek.ZatenCalisiyor:
+        return ihub_cekirdek.CIKIS_ZATEN_CALISIYOR
+    logger.info("Runner durduruldu")
+    return 0
 
 
 class ShopRunner:
@@ -612,4 +636,4 @@ class Loop:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -38,7 +38,7 @@ from folders import (EMPTY_NOTE, already_done, customer_dir_and_day, day_folder_
 from status import add_recent, describe, now_iso, read_status, write_status
 from stocktrack import ServerError, StockTrack
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
@@ -49,6 +49,11 @@ LOCK_PATH = os.path.join(BASE_DIR, ".lock")
 MUTEX_NAME = "Global\\StockTrackRunner" + ("-ihub-deneme" if os.environ.get("IHUB_YALITILMIS") else "")
 PAGE = 50
 KEEP_DONE_DAYS = 3
+# Bu kadar geriye, bu aralikla yeniden bakilir: internet kesikken ana sunucuda
+# (ya da yerelde) donusen is, daha yeni bir is acildiktan SONRA gorunebilir.
+# KEEP_DONE_DAYS'ten kisa olmali: islenenler kimliginden taninip atlanir.
+LOOK_BACK_DAYS = 2
+LOOK_BACK_EVERY_SECONDS = 600
 PING_EVERY_SECONDS = 600
 HOST = (os.environ.get("COMPUTERNAME") or socket.gethostname() or "bilgisayar")[:120]
 
@@ -85,12 +90,16 @@ class State:
     def __init__(self, path):
         self.path = path
         self.cursor = None
+        # Ilk bakilan an: geriye bakis bundan oncesine gitmez.
+        self.floor = None
+        self.looked_back = None
         self.done = {}
         self.unreported = {}
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             self.cursor = data.get("cursor")
+            self.floor = data.get("floor") or self.cursor
             self.done = data.get("done") or {}
             self.unreported = data.get("unreported") or {}
         except (OSError, ValueError):
@@ -102,7 +111,7 @@ class State:
             self.done = {k: v for k, v in self.done.items() if parse_time(v) >= limit}
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"cursor": self.cursor, "done": self.done, "unreported": self.unreported}, f, indent=2)
+            json.dump({"cursor": self.cursor, "floor": self.floor, "done": self.done, "unreported": self.unreported}, f, indent=2)
         os.replace(tmp, self.path)
 
 
@@ -111,6 +120,15 @@ def start_of_today_iso():
     teklifler icin klasor acilmaz, bugunkuler kacmaz."""
     now = datetime.datetime.now().astimezone()
     return now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(datetime.timezone.utc).isoformat()
+
+
+def look_from(state):
+    """Isler hangi andan sorulur: cursor; arada bir LOOK_BACK_DAYS geriden."""
+    now = time.monotonic()
+    if state.looked_back is not None and now - state.looked_back < LOOK_BACK_EVERY_SECONDS:
+        return state.cursor
+    back = parse_time(state.cursor) - datetime.timedelta(days=LOOK_BACK_DAYS)
+    return max(back, parse_time(state.floor or state.cursor)).isoformat()
 
 
 def process_job(job, cfg, rule, requested=False, shop=None):
@@ -186,11 +204,13 @@ def poll_once(cfg, state, api, status=None, errors=None, rule=None, shop=None):
             errors.append(msg)
         return 0
     if not state.cursor:
-        state.cursor = start_of_today_iso()
+        state.cursor = state.floor = start_of_today_iso()
         state.save()
     count = 0
+    since = look_from(state)
+    back = since != state.cursor or state.looked_back is None
     while True:
-        jobs = api.jobs(state.cursor, PAGE)
+        jobs = api.jobs(since, PAGE)
         fresh = [j for j in jobs if j["id"] not in state.done]
         for job in fresh:
             try:
@@ -204,13 +224,16 @@ def poll_once(cfg, state, api, status=None, errors=None, rule=None, shop=None):
             state.cursor = max(state.cursor, job["convertedAt"], key=parse_time)
             state.save()
             count += 1
-        # sayfa doluysa ve hepsi zaten islenmisse (ayni ana dusen cok teklif)
-        # sonraki sayfa icin cursor'i bir milisaniye ileri al
         if len(jobs) < PAGE:
+            if back:
+                state.looked_back = time.monotonic()
             return count
-        if not fresh:
-            nxt = parse_time(state.cursor) + datetime.timedelta(milliseconds=1)
-            state.cursor = nxt.isoformat()
+        # sonraki sayfa: bu sayfanin son aninda (dahil) baslar; sayfa tek ana
+        # dusen tekliflerle doluysa bir milisaniye ileriden
+        last = max((j["convertedAt"] for j in jobs), key=parse_time)
+        if parse_time(last) <= parse_time(since):
+            last = (parse_time(since) + datetime.timedelta(milliseconds=1)).isoformat()
+        since = last
 
 
 def poll_requested(cfg, state, api, status=None, errors=None, rule=None, shop=None):

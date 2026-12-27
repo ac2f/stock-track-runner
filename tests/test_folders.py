@@ -298,6 +298,54 @@ class Poll(unittest.TestCase):
         self.assertNotIn(day + "/ozturk-reklam/001-pleksi-1220x2440--4pcs--2800um-akpolimer-dokme-beyaz", tree(self.root))
         self.assertTrue(FakeServer.calls[0][0].startswith("/api/v1/corel/jobs?since="))
 
+    def test_job_converted_earlier_but_seen_later_is_not_lost(self):
+        """Internet kesikken dukkanda (yerel sunucu) is acildi; ana sunucuda
+        ondan ONCE donusmus is baglanti gelince gorunur: atlanmaz."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        ago = lambda **k: (now - datetime.timedelta(**k)).isoformat()
+        state = R.State(os.path.join(self.dir, "state.json"))
+        state.cursor = state.floor = ago(hours=12)
+        served = [dict(FakeServer.jobs[0], id="yerel", convertedAt=ago(minutes=5))]
+        asked = []
+
+        class Api:
+            def jobs(self, since=None, limit=50):
+                asked.append(since)
+                rows = [j for j in served if R.parse_time(j["convertedAt"]) >= R.parse_time(since)]
+                return sorted(rows, key=lambda j: j["convertedAt"])[:limit]
+
+        self.assertEqual(R.poll_once(self.cfg, state, Api()), 1)
+        served.append(dict(FakeServer.jobs[0], id="merkez", convertedAt=ago(minutes=30)))
+        served.append(dict(FakeServer.jobs[0], id="eski", convertedAt=ago(hours=20)))
+        # ara dolmadan yalniz yeniler sorulur, dolunca geriye de bakilir
+        self.assertEqual(R.poll_once(self.cfg, state, Api()), 0)
+        self.assertEqual(asked[-1], state.cursor)
+        state.looked_back = None
+        self.assertEqual(R.poll_once(self.cfg, state, Api()), 1)
+        self.assertIn("merkez", state.done)
+        self.assertNotIn("eski", state.done)  # runner kurulmadan onceki is acilmaz
+        self.assertEqual(state.cursor, served[0]["convertedAt"])  # geri gitmez
+        # yeniden baslayinca da ayni; islenenler ikinci kez acilmaz
+        again = R.State(state.path)
+        self.assertEqual(again.floor, state.floor)
+        self.assertEqual(R.poll_once(self.cfg, again, Api()), 0)
+
+    def test_look_back_pages_through_a_busy_day(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        served = [dict(FakeServer.jobs[0], id="q%03d" % i, sheets=[],
+                       convertedAt=(now - datetime.timedelta(minutes=300 - i)).isoformat()) for i in range(120)]
+        state = R.State(os.path.join(self.dir, "state.json"))
+        state.cursor = state.floor = (now - datetime.timedelta(hours=9)).isoformat()
+
+        class Api:
+            def jobs(self, since=None, limit=50):
+                return [j for j in served if R.parse_time(j["convertedAt"]) >= R.parse_time(since)][:limit]
+
+        self.assertEqual(R.poll_once(self.cfg, state, Api()), 120)
+        state.looked_back = None
+        del state.done["q070"]
+        self.assertEqual(R.poll_once(self.cfg, state, Api()), 1)
+
     def test_bad_key_is_a_server_error(self):
         with self.assertRaises(R.ServerError):
             StockTrack(self.cfg["server"], "yanlis").jobs()

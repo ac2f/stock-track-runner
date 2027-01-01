@@ -110,7 +110,7 @@ class StatusWindow:
             self.values[key] = var
         ttk.Button(grid, text="Aç", width=5, command=lambda: open_path(self.status.get("today") or self.status.get("dayRoot"))).grid(row=3, column=2, sticky="e")
 
-        ttk.Label(root, text="Son açılan klasörler (çift tıkla: klasörü aç)", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
+        ttk.Label(root, text="Son açılan klasörler (tıkla: yapılanlar, çift tıkla: klasörü aç)", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=10, pady=(8, 2))
         cols = ("quote", "customer", "at", "folder")
         self.tree = ttk.Treeview(root, columns=cols, show="headings", height=8)
         for c, title, w in (("quote", "Teklif", 115), ("customer", "Müşteri", 170), ("at", "Zaman", 135), ("folder", "Klasör", 370)):
@@ -118,6 +118,10 @@ class StatusWindow:
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill="both", expand=True, padx=10)
         self.tree.bind("<Double-1>", self.on_open_row)
+        self.tree.bind("<<TreeviewSelect>>", self.on_select_row)
+        self.detail = tk.Text(root, height=6, wrap="none", font=("Consolas", 9), state="disabled")
+        self.detail.pack(fill="x", padx=10, pady=(4, 0))
+        self.selected = None
         self.empty_hint = ttk.Label(root, text="", foreground="#666")
         self.empty_hint.pack(anchor="w", padx=10)
 
@@ -181,16 +185,35 @@ class StatusWindow:
         self.version.configure(text="Runner %s · %s" % (s.get("version") or R.VERSION, s.get("host") or R.HOST))
 
         self.tree.delete(*self.tree.get_children())
-        for r in s.get("recent") or []:
+        rows = s.get("recent") or []
+        for i, r in enumerate(rows):
             who = ("[%s] " % r["shop"] if shops and r.get("shop") else "") + (r.get("customer") or "")
-            self.tree.insert("", "end", values=(r.get("quoteNo", ""), who,
+            self.tree.insert("", "end", iid=str(i), values=(r.get("quoteNo", ""), who,
                                                 (r.get("at") or "")[:16].replace("T", " "), r.get("folder", "")))
+        keep = next((i for i, r in enumerate(rows) if r.get("quoteId") == self.selected), None)
+        if keep is not None:
+            self.tree.selection_set(str(keep))
         self.empty_hint.configure(
             text="" if s.get("recent") else
             "Henüz klasör açılmadı. Klasörler teklif StockTrack'te İŞE DÖNÜŞTÜRÜLÜNCE açılır (teklif oluşturulunca değil).")
         self.root.after(REFRESH_MS, self.refresh)
 
     # ── düğmeler ──────────────────────────────────────────────────────
+    def on_select_row(self, _event):
+        sel = self.tree.selection()
+        rows = self.status.get("recent") or []
+        if not sel or int(sel[0]) >= len(rows):
+            return
+        r = rows[int(sel[0])]
+        text = "\n".join(r.get("items") or [r.get("note") or "—"])
+        if r.get("quoteId") == self.selected and self.detail.get("1.0", "end-1c") == text:
+            return
+        self.selected = r.get("quoteId")
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        self.detail.insert("end", text)
+        self.detail.configure(state="disabled")
+
     def on_open_row(self, _event):
         sel = self.tree.selection()
         if sel:

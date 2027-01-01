@@ -145,6 +145,18 @@ class Groups(unittest.TestCase):
         self.assertIn("001-pleksi-1220x2440--2pcs--2800um-akpolimer-dokme-beyaz--F15-10-2026.merkez.pleksi-beyaz/002", t)
         self.assertIn("002-pleksi-1220x2440--1pcs--2800um-akpolimer-dokme-beyaz--F18-10-2026.ozturk-reklam.pleksi-beyaz/001", t)
 
+    def test_token_carries_the_stock_day_and_days_do_not_mix(self):
+        def own(day):
+            return sheet(quantity=1, owner="yilmaz-reklam", stockDate=day)
+        for _ in range(2):
+            F.make_groups(self.cust, F.plan_groups([own("2026-01-13"), own("2026-02-20")]), day=D(2026, 10, 18))
+        names = [n for n in F.list_dirs(self.cust) if n[:3].isdigit()]
+        self.assertEqual([F.group_token(n)[:25] for n in names], ["F13-01-2026.yilmaz-reklam", "F20-02-2026.yilmaz-reklam"])
+        self.assertTrue(all("--2pcs--" in n for n in names))
+        sale = F.plan_materials([dict(own("2026-01-13"), purpose="sale")])
+        F.make_materials(self.cust, sale, day=D(2026, 10, 18))
+        self.assertIn("malzeme-F13-01-2026.yilmaz-reklam.pleksi-beyaz", F.list_dirs(self.cust))
+
     def test_material_sale_gets_a_material_folder_and_m_file_not_toolpaths(self):
         sale = [sheet(purpose="sale", owner="merkez", quantity=2),
                 sheet(itemId="i2", purpose="sale", owner="merkez", usedHeightMm=900, quantity=1)]

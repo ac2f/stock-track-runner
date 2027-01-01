@@ -38,7 +38,7 @@ from folders import (EMPTY_NOTE, already_done, customer_dir_and_day, day_folder_
 from status import add_recent, describe, now_iso, read_status, write_status
 from stocktrack import ServerError, StockTrack
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 STATE_PATH = os.path.join(BASE_DIR, "state.json")
@@ -63,14 +63,21 @@ logger = logging.getLogger("stocktrack_runner")
 def setup_logger(log_file, console=False):
     logger.setLevel(logging.INFO)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
-    fh = RotatingFileHandler(os.path.join(BASE_DIR, log_file), maxBytes=1_000_000,
-                             backupCount=3, encoding="utf-8")
+    fh = RotatingFileHandler(os.path.join(BASE_DIR, log_file), maxBytes=200_000,
+                             backupCount=1, encoding="utf-8")
     fh.setFormatter(fmt)
     logger.addHandler(fh)
     if console:
         sh = logging.StreamHandler(sys.stdout)
         sh.setFormatter(fmt)
         logger.addHandler(sh)
+
+
+def one_line(text, limit=300):
+    """Gunluge yazilan metin: tek satir, en cok `limit` harf. Acilan klasorlerin
+    listesi durum penceresindedir (status.json), gunlukte birikmez."""
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[:limit - 3] + "..."
 
 
 def parse_time(iso):
@@ -161,14 +168,15 @@ def process_job(job, cfg, rule, requested=False, shop=None):
         report.append(EMPTY_NOTE)
     write_marker(cdir, job, report + problems)
     for p in problems:
-        logger.warning("%s: %s", job["quoteNo"], p)
+        logger.warning("%s: %s", job["quoteNo"], one_line(p))
     return cdir, report, problems
 
 
 def handle_job(job, cfg, rule, state, status=None, requested=False, shop=None):
     """Klasorleri acar, bildirilecekler listesine ve son islere ekler."""
     cdir, report, problems = process_job(job, cfg, rule, requested, shop)
-    logger.info("%s -> %s\n    %s", job["quoteNo"], cdir, "\n    ".join(report + problems))
+    logger.info("%s -> %s (%d islem%s)", job["quoteNo"], cdir, len(report),
+                ", %d uyari" % len(problems) if problems else "")
     state.done[job["id"]] = job["convertedAt"]
     state.unreported[job["id"]] = {
         "host": HOST,
@@ -186,6 +194,7 @@ def handle_job(job, cfg, rule, state, status=None, requested=False, shop=None):
             "folder": cdir,
             "at": now_iso(),
             "note": "; ".join(problems) or ("; ".join(report[:1]) if report else ""),
+            "items": [r.strip()[:300] for r in (problems + report)[:30]],
         })
     if cfg["open_explorer"] and os.name == "nt":
         subprocess.Popen(["explorer.exe", cdir])
@@ -199,7 +208,6 @@ def poll_once(cfg, state, api, status=None, errors=None, rule=None, shop=None):
     if not rule:
         msg = ("Gun klasoru bilinmiyor: Corel eklentisinde ya da CDR Auto Renamer'da gun klasoru "
                "kokunu ayarlayin ya da config.json'da day_folders.base_dir yazin.")
-        logger.error(msg)
         if errors is not None:
             errors.append(msg)
         return 0
@@ -217,7 +225,6 @@ def poll_once(cfg, state, api, status=None, errors=None, rule=None, shop=None):
                 handle_job(job, cfg, rule, state, status, shop=shop)
             except OSError as exc:
                 msg = "%s icin klasor acilamadi: %s (bir sonraki turda yeniden)" % (job["quoteNo"], exc)
-                logger.error(msg)
                 if errors is not None:
                     errors.append(msg)
                 return count
@@ -251,7 +258,6 @@ def poll_requested(cfg, state, api, status=None, errors=None, rule=None, shop=No
             handle_job(job, cfg, rule, state, status, requested=True, shop=shop)
         except OSError as exc:
             msg = "%s icin klasor acilamadi: %s" % (job["quoteNo"], exc)
-            logger.error(msg)
             if errors is not None:
                 errors.append(msg)
             break
@@ -277,7 +283,7 @@ def flush_reports(state, api):
         except ServerError as exc:
             if "HTTP 404" in str(exc) or "HTTP 400" in str(exc):
                 # teklif silinmis ya da sunucu bu ucu bilmiyor: tekrar denemenin yararı yok
-                logger.warning("klasor bildirilemedi (%s): %s", quote_id, exc)
+                logger.warning("klasor bildirilemedi (%s): %s", quote_id, one_line(exc))
                 del state.unreported[quote_id]
                 continue
             raise
@@ -532,7 +538,6 @@ class ShopRunner:
                     errors.append("Gun klasoru bilinmiyor: StockTrack'te dukkanin gun klasoru kokunu, Corel "
                                   "eklentisinde ya da CDR Auto Renamer'da gun klasoru kokunu ayarlayin ya da "
                                   "config.json'da day_folders.base_dir yazin.")
-                    logger.error(errors[-1])
                 else:
                     n = poll_once(cfg, state, api, status, errors, rule, settings)
                     n += poll_requested(cfg, state, api, status, errors, rule, settings)
@@ -565,7 +570,7 @@ class ShopRunner:
         error = "; ".join(errors) or None
         # ayni hatayi her turda tekrar yazma
         if error and error != self.last_error:
-            logger.warning("%s%s", (prof["name"] + ": ") if prof["name"] else "", error)
+            logger.warning("%s%s", (prof["name"] + ": ") if prof["name"] else "", one_line(error))
         self.last_error = error
         entry.update({
             "shopName": self.shop_name or (self.settings or {}).get("shopName"),

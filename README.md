@@ -15,10 +15,11 @@ birebir aynıdır, ikisi aynı klasörleri tanır.
                         malzeme-F18-10-2026.merkez.pleksi-beyaz\m1220x2440-2800um-akpolimer-dokme-2adet
 ```
 
-**Belirteç** (`F18-10-2026.merkez.pleksi-beyaz`): F + projenin bulunduğu gün
-klasörünün tarihi, malzemenin sahibi (müşterinin kendi malıysa müşteri klasör
+**Belirteç** (`F18-10-2026.merkez.pleksi-beyaz`): F + **malzemenin
+stoğa girdiği gün**, malzemenin sahibi (müşterinin kendi malıysa müşteri klasör
 adı, dükkânın stoğuysa dükkânın **klasör kodu**), tür-renk. Klasör CNC'ye ya da
-başka bilgisayara kopyalansa da kimin, hangi günün işi olduğu adından okunur.
+başka bilgisayara kopyalansa da kimin, hangi gün gelen malı olduğu adından
+okunur; işin günü üstteki gün klasöründedir.
 Klasör kodu StockTrack › Ayarlar › Corel entegrasyonu › *Bu dükkânın klasör
 oluşturucusu*'nda yazılır (boşsa dükkân adından).
 
@@ -46,7 +47,8 @@ Teklif işe dönüştürüldükten en geç `poll_seconds` (30 sn) sonra:
    `001-<tür>-<en>x<boy>--<adet>pcs--<kalınlık>um-<marka>-<varyant>-<renk>--F<gün>.<sahip>.<tür>-<renk>`.
    - Ölçü, tabakanın **dönüşümden önceki** ölçüsüdür (dönüşüm plakanın
      kalan boyunu düşürür; StockTrack o anki ölçüyü teklif kalemine yazar).
-   - Aynı tür/ebat/kalınlık/marka/varyant/renk ve **aynı sahip**
+   - Aynı tür/ebat/kalınlık/marka/varyant/renk ve **aynı sahip,
+     aynı stok günü**
      **istiflenir**: klasör zaten varsa (eklentinin açtığı da olur)
      `--2pcs--` → `--3pcs--` olur ve `003` eklenir; belirteç ilk açıldığı gibi
      kalır. Farklı olan (müşterinin kendi malı ile dükkânın malı da) sıradaki
@@ -189,9 +191,10 @@ python %LOCALAPPDATA%\StockTrackRunner\runner.py --check   # ayar, gün klasör�
 python %LOCALAPPDATA%\StockTrackRunner\runner.py --once    # bekleyenleri bir kez işle
 ```
 
-Her açılan klasör `%LOCALAPPDATA%\StockTrackRunner\runner.log`'a yazılır;
-anlık durum `status.json`'dadır. Runner her turda StockTrack'e nabız gönderir
-ve açtığı müşteri klasörünü teklife bildirir.
+Açılan klasörlerin listesi durum penceresindedir (bir satıra tıklayın; son 15 iş).
+`%LOCALAPPDATA%\StockTrackRunner\runner.log` iş ve hata başına tek kısa satır
+tutar, en çok 400 KB olur. Runner her turda StockTrack'e nabız gönderir ve
+klasörlerin açıldığını bildirir; StockTrack yolu ve dosya listesini saklamaz.
 
 ### Klasör açılmadıysa
 

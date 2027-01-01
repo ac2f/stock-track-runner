@@ -8,7 +8,7 @@ ustune ekler; runner da eklentinin actiklarini.
     uzun tabaka (boy > 4000 mm):  ...\\003-kompozit-1500x5000--1pcs--4000um-alucobond--F...\\001\\p001
     malzeme satisi (kesim yok):   ...\\malzeme-F18-10-2026.merkez.pleksi-beyaz\\m1220x2440-2800um-akpolimer-dokme-2adet
 
-Sondaki belirtec: F + projenin gun klasorunun tarihi . malzemenin sahibi
+Sondaki belirtec: F + malzemenin stoga girdigi gun . malzemenin sahibi
 (musterinin malinda musteri klasoru, isletme malinda dukkanin klasor kodu)
 . tur-renk. Klasor CNC'ye kopyalansa da kimin, hangi gunun isi oldugu
 adindan okunur. Istifte belirtec ayirt edici degildir (adet artar,
@@ -85,6 +85,15 @@ def folder_token(day, owner, kind, color, sale=False):
     t = "F%s.%s.%s" % (day.strftime("%d-%m-%Y"), clip(token(owner) or "isletme", OWNER_MAX),
                        clip(kc or "malzeme", KIND_COLOR_MAX))
     return SALE_PREFIX + t if sale else t
+
+
+def token_day(tok):
+    """Belirtecteki gun ("F18-10-2026.merkez.pleksi" -> 2026-10-18); yoksa None."""
+    m = re.match(r"^(?:malzeme-)?F(\d{2})-(\d{2})-(\d{4})\.", tok or "")
+    try:
+        return datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
+    except ValueError:
+        return None
 
 
 def token_owner(tok):
@@ -175,6 +184,15 @@ def sheets_needed(sheet):
     return max(1, int(math.ceil(ratio - 1e-6)))
 
 
+def stock_day(sheet):
+    """Malzemenin stoga girdigi gun (sunucunun `stockDate`'i "2026-01-13");
+    eski sunucuda ya da bilinmiyorsa None: belirtec isin gununu tasir."""
+    try:
+        return datetime.date.fromisoformat(str(sheet.get("stockDate") or "")[:10])
+    except ValueError:
+        return None
+
+
 def is_sale(sheet):
     """Kesimsiz malzeme satisi mi (sunucu `purpose: "sale"` der)."""
     return sheet.get("purpose") == "sale"
@@ -188,9 +206,9 @@ def owner_of(sheet, default="isletme"):
 
 def plan_groups(sheets, default_owner="isletme"):
     """Kesilecek tabaka kalemlerinden klasor plani: ayni tur/ebat/kalinlik/
-    marka/varyant/renk ve ayni sahip tek grupta toplanir. Malzeme satisi
+    marka/varyant/renk, ayni sahip ve ayni stok gunu tek grupta toplanir. Malzeme satisi
     (purpose=sale) burada yoktur. [(head, tail, count, sheetW, sheetH,
-    [(dosya adi, satir), ...], sahip, tur, renk)], kalemlerin sirasiyla."""
+    [(dosya adi, satir), ...], sahip, tur, renk, stok gunu)], kalemlerin sirasiyla."""
     plan = []
     index = {}
     for s in sheets:
@@ -202,10 +220,11 @@ def plan_groups(sheets, default_owner="isletme"):
         head = "%s-%s" % (s["kind"], size_tok(sw, sh))
         tail = spec(s)
         owner = owner_of(s, default_owner)
-        key = (head.lower(), tail.lower(), owner)
+        since = stock_day(s)
+        key = (head.lower(), tail.lower(), owner, since)
         if key not in index:
             index[key] = len(plan)
-            plan.append([head, tail, 0, sw, sh, [], owner, s.get("kind") or "", s.get("color") or ""])
+            plan.append([head, tail, 0, sw, sh, [], owner, s.get("kind") or "", s.get("color") or "", since])
         g = plan[index[key]]
         g[2] += sheets_needed(s)
         uw, uh = s.get("usedWidthMm") or sw, s.get("usedHeightMm") or sh
@@ -235,16 +254,17 @@ def material_base(sheet):
 def plan_materials(sheets, default_owner="isletme"):
     """Malzeme satisi kalemleri: tur-renk ve sahip basina bir klasor, icinde
     satilan her olcu bir dosya. [(sahip, tur, renk, [(dosya tabani, adet,
-    satir), ...])]"""
+    satir), ...], stok gunu)]"""
     plan, index = [], {}
     for s in sheets:
         if not is_sale(s) or not s.get("kind"):
             continue
         owner = owner_of(s, default_owner)
-        key = (s["kind"], s.get("color") or "", owner)
+        since = stock_day(s)
+        key = (s["kind"], s.get("color") or "", owner, since)
         if key not in index:
             index[key] = len(plan)
-            plan.append((owner, s["kind"], s.get("color") or "", []))
+            plan.append((owner, s["kind"], s.get("color") or "", [], since))
         items = plan[index[key]][3]
         base = material_base(s)
         q = float(s.get("quantity") or 1)
@@ -387,14 +407,15 @@ def make_groups(cust_dir, plan, sep="--", long_mm=4000.0, header="", day=None):
     for entry in plan:
         head, tail, count, sw, sh, uses = entry[:6]
         owner, kind, color = (entry[6:9] if len(entry) >= 9 else ("isletme", head.split("-")[0], ""))
+        since = entry[9] if len(entry) > 9 else None
         splits = 0
         if long_mm and sh > long_mm:
             splits = max(2, int(math.ceil(sh / long_mm - 1e-9)))
         key = (head.lower(), tail.lower())
-        # ayni sahibin grubu; belirteci olmayan (eski/eklentinin) grup herkese uyar
+        # ayni sahibin (ve ayni gun stoga girmis malin) grubu; belirteci olmayan (eski/eklentinin) grup herkese uyar
         match = None
         for g in existing.get(key, []):
-            if g[2] == owner:
+            if g[2] == owner and (since is None or token_day(g[3]) == since):
                 match = g
                 break
         if match is None:
@@ -405,7 +426,7 @@ def make_groups(cust_dir, plan, sep="--", long_mm=4000.0, header="", day=None):
         if match is not None:
             old, old_cnt, _o, old_tok = match
             no = int(old[:3])
-            tok = old_tok or folder_token(day, owner, kind, color)
+            tok = old_tok or folder_token(since or day, owner, kind, color)
             name = group_name(no, head, old_cnt + count, tail, sep, tok)
             first = old_cnt + 1
             if name != old:
@@ -419,7 +440,7 @@ def make_groups(cust_dir, plan, sep="--", long_mm=4000.0, header="", day=None):
         else:
             max_no += 1
             no = max_no
-            tok = folder_token(day, owner, kind, color)
+            tok = folder_token(since or day, owner, kind, color)
             name = group_name(no, head, count, tail, sep, tok)
             first = 1
             report.append("yeni:  %s" % name)
@@ -450,15 +471,15 @@ def make_groups(cust_dir, plan, sep="--", long_mm=4000.0, header="", day=None):
     return report, problems
 
 
-def material_folder(cust_dir, day, owner, kind, color):
+def material_folder(cust_dir, day, owner, kind, color, since=None):
     """Malzeme satisi klasoru: ayni sahip ve tur-renkte daha once acilmis
-    (baska gunun tarihiyle de olsa) varsa o, yoksa yeni ad."""
+    (stok gunu bilinmiyorsa baska gunun tarihiyle de olsa) varsa o, yoksa yeni ad."""
     tail = ".%s.%s" % (clip(token(owner) or "isletme", OWNER_MAX),
                        clip("-".join(p for p in (token(kind), token(color)) if p) or "malzeme", KIND_COLOR_MAX))
     for n in list_dirs(cust_dir):
-        if n.startswith(SALE_PREFIX) and TOKEN_RE.match(n) and n.endswith(tail):
+        if n.startswith(SALE_PREFIX) and TOKEN_RE.match(n) and n.endswith(tail) and since in (None, token_day(n)):
             return n
-    return folder_token(day, owner, kind, color, sale=True)
+    return folder_token(since or day, owner, kind, color, sale=True)
 
 
 def make_materials(cust_dir, plan, header="", day=None, quote_no=""):
@@ -469,8 +490,9 @@ def make_materials(cust_dir, plan, header="", day=None, quote_no=""):
     yazilmaz. Yapilanlarin ve sorunlarin listesini dondurur."""
     report, problems = [], []
     day = day or datetime.date.today()
-    for owner, kind, color, items in plan:
-        folder = material_folder(cust_dir, day, owner, kind, color)
+    for entry in plan:
+        owner, kind, color, items = entry[:4]
+        folder = material_folder(cust_dir, day, owner, kind, color, entry[4] if len(entry) > 4 else None)
         mdir = os.path.join(cust_dir, folder)
         os.makedirs(mdir, exist_ok=True)
         files = sorted(n for n in os.listdir(mdir) if os.path.isfile(os.path.join(mdir, n)))
